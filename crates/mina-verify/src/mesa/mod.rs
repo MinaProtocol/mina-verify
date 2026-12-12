@@ -17,6 +17,8 @@ pub mod account;
 pub mod block;
 pub mod json;
 pub mod ledger;
+#[cfg(test)]
+pub(crate) mod testing;
 pub mod wire;
 
 pub use account::{
