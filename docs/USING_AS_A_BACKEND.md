@@ -20,7 +20,7 @@ use mina_verify::{block_from_gossip_payload, ChainMonitor, Ingest, Verifier};
 use mina_verify_capture::{network_seeds, subscribe_blocks};
 use std::{ops::ControlFlow, sync::mpsc};
 
-let verifier = Verifier::for_network("devnet")?;   // or with_index_json(..) for mainnet/mesa-mut
+let verifier = Verifier::for_network("devnet")?;   // or "mainnet"; with_index_json(..) for other networks
 let mut monitor = ChainMonitor::new(512);
 let (tx, rx) = mpsc::channel::<Vec<u8>>();
 
@@ -120,8 +120,9 @@ precomputed JSON form.
   Reuse `mina-verify`'s `Cargo.lock` pins. **Lowest-friction: add your adapter as a
   crate inside the `mina-verify` workspace** (inherits lock + patch); otherwise vendor
   the lock.
-- Networks: **devnet works out of the box.** mainnet's embedded VK is stale-format and
-  mesa-mut has none → supply a verifier-index JSON via `Verifier::with_index_json`.
+- Networks: **devnet and mainnet work out of the box** with the embedded post-Mesa keys.
+  Any other network (mesa-mut, a private net) → supply its verification-key JSON via
+  `Verifier::with_index_json`.
 
 ## Data sourcing (GraphQL / RPC)
 

@@ -17,7 +17,7 @@ use mina_verify::Verifier;
 
 const FIXTURE_PATH: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../tests/fixtures/devnet-528700.json"
+    "/../../tests/fixtures/devnet-602788.json"
 );
 
 fn main() {

@@ -34,15 +34,11 @@ use binprot::{BinProtRead, BinProtWrite};
 use mina_curves::pasta::{Fp, Fq};
 use mina_p2p_messages::gossip::GossipNetMessageV2;
 use mina_tree::proofs::verification::verify_block as verify_block_proof;
-// On wasm `BlockVerifier::make()` is async; the wasm path uses the embedded VK JSON
-// instead (see `for_network`), so this is only needed off-wasm.
-#[cfg(not(target_family = "wasm"))]
-use mina_tree::proofs::verifiers::BlockVerifier;
 use mina_tree::proofs::VerifierIndex;
 use mina_tree::verifier::get_srs;
 
 pub mod verifier_index;
-pub use verifier_index::verifier_index_from_json;
+pub use verifier_index::{verifier_index_auto, verifier_index_from_json};
 
 pub mod account;
 pub use account::{implied_root, ledger_root, verify_account_inclusion};
@@ -53,6 +49,11 @@ pub use account_read::{
     staking_epoch_ledger_hash, sweep_base_index, sync_ledger_queries, verify_account_at_root,
     AccountReadError, CONTENTS_SUBTREE_HEIGHT, LEDGER_DEPTH,
 };
+
+/// Mesa (transaction version 3) ledger support. Mesa widened the zkApp application state
+/// from 8 field elements to 32, so mina-tree's `Account` cannot represent -- or hash -- a
+/// mesa account. `mesa` supplies the account model and its Merkle ledger.
+pub mod mesa;
 
 pub mod precomputed;
 pub use precomputed::header_from_precomputed;
@@ -137,7 +138,7 @@ pub struct Verifier {
 
 impl Verifier {
     /// Build a verifier for `network` ("devnet" or "mainnet"), using that network's
-    /// embedded blockchain verification key.
+    /// embedded post-Mesa blockchain verification key.
     ///
     /// Mina's network config is a process-global initialized once; constructing a
     /// verifier for a network other than the one already active returns
@@ -160,49 +161,9 @@ impl Verifier {
             }
         }
         let network = mina_core::NetworkConfig::global().name;
-        // mina-tree's embedded mainnet index is in a stale serialization format (old
-        // ark byte-arrays, no zk_rows) that its own loader can't parse. Ship our
-        // format-migrated mainnet VK and use it instead. (Verified: a live mainnet tip
-        // verifies true against it.)
-        if network == "mainnet" {
-            let mut v =
-                Self::with_index_json(include_str!("data/mainnet_blockchain_verifier_index.json"))?;
-            v.network = network.to_string();
-            return Ok(v);
-        }
-        // devnet: mina-tree's embedded index is current-format; BlockVerifier::make()
-        // parses it and panics (unwrap) if it can't. Catch that and turn it into a
-        // clean error so consumers don't crash.
-        #[cfg(not(target_family = "wasm"))]
-        let index: Arc<VerifierIndex<Fq>> = {
-            let prev = std::panic::take_hook();
-            std::panic::set_hook(Box::new(|_| {}));
-            let r = std::panic::catch_unwind(BlockVerifier::make);
-            std::panic::set_hook(prev);
-            r.map_err(|_| VerifierError::VerificationKeyUnavailable {
-                network: network.to_string(),
-            })?
-            .into()
-        };
-        // wasm: `BlockVerifier::make()` is async and `catch_unwind` is a no-op under
-        // panic=abort. Use the embedded devnet VK JSON instead — same key, parsed
-        // synchronously, no global mina-tree state required.
-        #[cfg(target_family = "wasm")]
-        let index: Arc<VerifierIndex<Fq>> = {
-            let json = Self::embedded_index_json("devnet").ok_or_else(|| {
-                VerifierError::VerificationKeyUnavailable {
-                    network: network.to_string(),
-                }
-            })?;
-            Arc::new(
-                verifier_index::verifier_index_from_json(json)
-                    .map_err(|e| VerifierError::InvalidIndexJson(e.to_string()))?,
-            )
-        };
-        Ok(Self {
-            network: network.to_string(),
-            index,
-        })
+        // Both networks are past the Mesa hardfork, and mina-tree only knows their
+        // pre-Mesa keys, so use the post-Mesa keys this crate ships.
+        Self::for_network_offline(network)
     }
 
     /// Build a verifier from a caller-supplied blockchain verifier-index JSON (the
@@ -211,19 +172,21 @@ impl Verifier {
     /// embedded one (mainnet). No global network config is required.
     pub fn with_index_json(json: &str) -> Result<Self, VerifierError> {
         WORKDIR.call_once(|| mina_core::set_work_dir(default_work_dir()));
-        let index = verifier_index::verifier_index_from_json(json)
-            .map_err(|e| VerifierError::InvalidIndexJson(e.to_string()))?;
+        let index =
+            verifier_index::verifier_index_auto(json).map_err(VerifierError::InvalidIndexJson)?;
         Ok(Self {
             network: "custom".to_string(),
             index: Arc::new(index),
         })
     }
 
-    /// The embedded blockchain verifier-index JSON for a network, if shipped.
+    /// The embedded post-Mesa blockchain verification key for a network, if shipped: the
+    /// Pickles `{ commitments, index, data }` JSON the network's daemons report as
+    /// `blockchainVerificationKey`.
     pub fn embedded_index_json(network: &str) -> Option<&'static str> {
         match network {
-            "devnet" => Some(include_str!("data/devnet_blockchain_verifier_index.json")),
-            "mainnet" => Some(include_str!("data/mainnet_blockchain_verifier_index.json")),
+            "devnet" => Some(include_str!("data/devnet_mesa_blockchain_vk.json")),
+            "mainnet" => Some(include_str!("data/mainnet_mesa_blockchain_vk.json")),
             _ => None,
         }
     }

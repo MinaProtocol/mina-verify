@@ -7,7 +7,7 @@
 //! cargo test -p mina-verify --release -- --ignored
 //! ```
 //!
-//! The fixture is `tests/fixtures/devnet-528700.json`, a real precomputed block pulled from
+//! The fixture is `tests/fixtures/devnet-602788.json`, a real precomputed block pulled from
 //! the public `mina_network_block_data` bucket. It is not strictly UTF-8 (the daemon emits
 //! some byte-string fields raw), so it's decoded lossily — exactly as the server does.
 
@@ -15,7 +15,7 @@ use mina_verify::{Verifier, VerifierError};
 
 const FIXTURE_PATH: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../tests/fixtures/devnet-528700.json"
+    "/../../tests/fixtures/devnet-602788.json"
 );
 
 fn fixture_json() -> String {
@@ -31,18 +31,18 @@ fn verifies_real_devnet_block_and_extracts_facts() {
         .verify_precomputed_and_extract(&fixture_json())
         .expect("a genuine block's proof must verify");
 
-    assert_eq!(vb.height, 528700);
+    assert_eq!(vb.height, 602788);
     assert_eq!(
         vb.state_hash.to_string(),
-        "3NKAteSXBXDELWVeTy3xLRe1WEPNzopApQfm21FK5PquH3H4xDks"
+        "3NKc9rDwQDjYua93Bmqma4YR3XrxDRujEbBfwadDfcFZfCmGtgoW"
     );
     assert_eq!(
         vb.previous_state_hash.to_string(),
-        "3NL48mjEeTVCaHdK8FrdmSALWrxiQcK1ZdBQgVJrQrLM74Pw6N73"
+        "3NLduCMu65oQ53RbAm3dBPSNb1grCsNiVTRA7eRKXaY7BrQYnfSN"
     );
     assert_eq!(
         vb.staged_ledger_hash.to_string(),
-        "jweyWjnKbYcLxQUeMe4QjQxKziFARJicA5sCi4ZwCpWW6bxBCec"
+        "jxZTrdUZ5sXAgXepjANYDEnpJePj6SqAKpVMHtPUqhYbiWGycby"
     );
 }
 

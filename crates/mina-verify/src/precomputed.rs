@@ -79,7 +79,7 @@ mod tests {
     // tests exercise only the JSON/decode path — no SNARK proof runs — so they're fast.
     const FIXTURE_PATH: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/fixtures/devnet-528700.json"
+        "/../../tests/fixtures/devnet-602788.json"
     );
 
     fn fixture_json() -> String {
@@ -98,7 +98,7 @@ mod tests {
     #[test]
     fn decodes_a_real_precomputed_block() {
         let header = header_from_precomputed(&fixture_json()).expect("decode");
-        assert_eq!(height(&header), 528700);
+        assert_eq!(height(&header), 602788);
     }
 
     #[test]
@@ -108,7 +108,7 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&fixture_json()).unwrap();
         let bare = v.get("data").expect("data envelope").to_string();
         let header = header_from_precomputed(&bare).expect("decode bare");
-        assert_eq!(height(&header), 528700);
+        assert_eq!(height(&header), 602788);
     }
 
     #[test]

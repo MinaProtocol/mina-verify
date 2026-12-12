@@ -108,7 +108,7 @@ impl Drop for Server {
 fn fixture() -> String {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/fixtures/devnet-528700.json"
+        "/../../tests/fixtures/devnet-602788.json"
     );
     let bytes = std::fs::read(path).expect("read fixture block");
     // Real precomputed blocks are not strictly UTF-8 — decode lossily, as the server does.
@@ -152,9 +152,9 @@ fn real_block_verifies_with_correct_facts() {
     let (status, body) = server.post("/verify", &fixture()).unwrap();
     assert_eq!(status, 200, "body: {body}");
     assert!(body.contains("\"valid\":true"), "body: {body}");
-    assert!(body.contains("\"height\":528700"), "body: {body}");
+    assert!(body.contains("\"height\":602788"), "body: {body}");
     assert!(
-        body.contains("3NKAteSXBXDELWVeTy3xLRe1WEPNzopApQfm21FK5PquH3H4xDks"),
+        body.contains("3NKc9rDwQDjYua93Bmqma4YR3XrxDRujEbBfwadDfcFZfCmGtgoW"),
         "state_hash missing: {body}"
     );
 }
