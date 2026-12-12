@@ -4,6 +4,8 @@
 
 pub mod rpc;
 pub mod rpc_net;
+#[cfg(test)]
+mod testing;
 mod transport;
 
 use std::ops::ControlFlow;

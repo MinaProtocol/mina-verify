@@ -21,11 +21,11 @@ use void::Void;
 
 use crate::rpc::RpcConn;
 use crate::transport::ed25519::{Keypair as EdKeypair, SecretKey};
-use mina_p2p_messages::rpc::AnswerSyncLedgerQueryV2;
-use mina_p2p_messages::v2::{
-    LedgerHash, MinaBlockBlockStableV2, MinaLedgerSyncLedgerAnswerStableV2,
-    MinaLedgerSyncLedgerQueryStableV1,
-};
+use binprot::{BinProtRead, BinProtWrite};
+use mina_p2p_messages::common::LedgerHashV1;
+use mina_p2p_messages::core;
+use mina_p2p_messages::rpc_kernel::{RpcMethod, RpcResult};
+use mina_p2p_messages::v2::{LedgerHash, MinaBlockHeaderStableV2};
 
 const RPC_PROTOCOL: StreamProtocol = StreamProtocol::new("coda/rpcs/0.0.1");
 
@@ -144,12 +144,13 @@ impl NetworkBehaviour for RpcBehaviour {
     fn on_swarm_event(&mut self, _: FromSwarm<Self::ConnectionHandler>) {}
 }
 
-/// Connect to a peer over Mina's transport, RPC `get_best_tip`, return the tip block.
+/// Connect to a peer over Mina's transport, RPC `get_best_tip`, return the tip's header
+/// (see [`crate::rpc::GetBestTipHeaderV3`] for why not the whole block).
 pub async fn fetch_best_tip(
     chain_id: &str,
     peers: &[&str],
     deadline: Duration,
-) -> Result<MinaBlockBlockStableV2, String> {
+) -> Result<MinaBlockHeaderStableV2, String> {
     let addrs: Vec<Multiaddr> = peers
         .iter()
         .map(|s| s.parse().expect("multiaddr"))
@@ -194,13 +195,22 @@ pub async fn fetch_best_tip(
 /// reads on-device: pair with `mina_verify::sync_ledger_queries` /
 /// `mina_verify::verify_account_at_root`. Runs the queries over one persistent [`RpcConn`]
 /// while keeping the swarm polled, exactly as [`fetch_best_tip`].
-pub async fn fetch_sync_ledger_answers(
+///
+/// `M` is the RPC to speak. It is a parameter because the Mesa query, answer and account
+/// types live with the account model in `mina-verify`, which this crate does not depend
+/// on: pass `mina_verify::mesa::AnswerSyncLedgerQueryV5`.
+pub async fn fetch_sync_ledger_answers<M, Q, A>(
     chain_id: &str,
     peers: &[&str],
     ledger_hash: LedgerHash,
-    queries: &[MinaLedgerSyncLedgerQueryStableV1],
+    queries: &[Q],
     deadline: Duration,
-) -> Result<Vec<MinaLedgerSyncLedgerAnswerStableV2>, String> {
+) -> Result<Vec<A>, String>
+where
+    M: RpcMethod<Query = (LedgerHashV1, Q), Response = RpcResult<A, core::Error>>,
+    Q: BinProtWrite + Clone,
+    A: BinProtRead,
+{
     let addrs: Vec<Multiaddr> = peers
         .iter()
         .map(|s| s.parse().expect("multiaddr"))
@@ -229,9 +239,7 @@ pub async fn fetch_sync_ledger_answers(
             let mut conn = RpcConn::open(stream).await?;
             let mut answers = Vec::with_capacity(queries.len());
             for query in queries {
-                let resp = conn
-                    .call::<AnswerSyncLedgerQueryV2>(&(root.clone(), query.clone()))
-                    .await?;
+                let resp = conn.call::<M>(&(root.clone(), query.clone())).await?;
                 let answer = resp
                     .0
                     .map_err(|e| format!("sync-ledger rpc error: {e:?}"))?;

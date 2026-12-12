@@ -7,7 +7,7 @@
 //! the assembled path fails to fold to the verified root.
 //!
 //! It is deliberately transport-free: [`sync_ledger_queries`] returns the RPC *queries*
-//! to issue, and [`account_with_path`] / [`verify_account`] consume the *answers*. The
+//! to issue, and [`account_with_path`] / [`verify_account_at_root`] consume the *answers*. The
 //! caller supplies the wire (libp2p in `mina-light-node`, but equally a mobile app or
 //! the MCP server over any transport). This keeps every trust-critical step in one
 //! reusable crate instead of re-derived per consumer.
@@ -20,17 +20,24 @@
 //! - one `What_contents` query at the leaf: returns the account itself.
 //!
 //! The siblings collected root→leaf are reversed to leaf→root — the order
-//! [`crate::implied_root`] folds (height 0 = the account's immediate sibling).
+//! [`crate::mesa::implied_root`] folds (height 0 = the account's immediate sibling).
+//!
+//! ## Mesa
+//! This speaks the post-Mesa protocol: `answer_sync_ledger_query` version 5
+//! ([`crate::mesa::AnswerSyncLedgerQueryV5`]) and the Mesa account, whose zkApp state is
+//! 32 field elements wide. Pre-Mesa peers (version 3, 8-wide state) are not supported;
+//! devnet and mainnet no longer have any.
 
 use mina_curves::pasta::Fp;
-use mina_p2p_messages::v2::{
-    LedgerHash, MerkleAddressBinableArgStableV1, MinaBaseAccountBinableArgStableV2,
-    MinaLedgerSyncLedgerAnswerStableV2 as SyncAnswer,
-    MinaLedgerSyncLedgerQueryStableV1 as SyncQuery,
-};
-use mina_tree::{Account, AccountIndex, Address, MerklePath};
+use mina_p2p_messages::number::Number;
+use mina_p2p_messages::v2::{LedgerHash, MerkleAddressBinableArgStableV1};
+use mina_tree::{AccountIndex, Address, MerklePath};
 
-use crate::{implied_root, Block};
+use crate::mesa::{
+    implied_root, MesaAccount as Account, MesaAccountWire, SyncLedgerAnswer as SyncAnswer,
+    SyncLedgerQuery as SyncQuery,
+};
+use crate::BlockHeader;
 
 /// Depth of the Mina account ledger (mainnet / devnet / mesa). An account index is a
 /// [`LEDGER_DEPTH`]-bit path from the root; the Merkle path has this many siblings.
@@ -38,7 +45,7 @@ pub const LEDGER_DEPTH: usize = 35;
 
 /// Subtree height the live sync-ledger responder serves `What_contents` at: it returns
 /// the `2^h` accounts under a subtree rooted at depth `LEDGER_DEPTH - h`. Probed against
-/// live devnet — `h = 5` (32 accounts/batch) is served; bigger batches are refused. Used
+/// live devnet — `h = 5` (32 accounts/batch) is served, before and after Mesa. Used
 /// to sweep the whole ledger cheaply (≈ `num_accounts / 32` calls) to build a
 /// public-key → leaf-index map (an untrusted hint; every read still re-proves inclusion).
 pub const CONTENTS_SUBTREE_HEIGHT: usize = 5;
@@ -48,7 +55,8 @@ pub const CONTENTS_SUBTREE_HEIGHT: usize = 5;
 pub enum AccountReadError {
     /// The answer vector length didn't match the query plan (`depth + 1`).
     AnswerCountMismatch { expected: usize, got: usize },
-    /// A `What_child_hashes` slot held something other than `ChildHashesAre`.
+    /// A `What_child_hashes` slot held something other than a `ChildHashesAre` of exactly
+    /// two hashes.
     NotChildHashes { level: usize },
     /// The `What_contents` slot held something other than `ContentsAre`, or was empty.
     NotContents,
@@ -68,7 +76,7 @@ impl std::fmt::Display for AccountReadError {
                 write!(f, "expected {expected} sync-ledger answers, got {got}")
             }
             AccountReadError::NotChildHashes { level } => {
-                write!(f, "answer at level {level} was not ChildHashesAre")
+                write!(f, "answer at level {level} was not two child hashes")
             }
             AccountReadError::NotContents => {
                 write!(f, "leaf answer was not a non-empty ContentsAre")
@@ -103,20 +111,26 @@ fn node_addr(index: u64, depth: usize, level: usize) -> MerkleAddressBinableArgS
 pub fn sync_ledger_queries(index: u64, depth: usize) -> Vec<SyncQuery> {
     let mut queries = Vec::with_capacity(depth + 1);
     for level in 0..depth {
-        queries.push(SyncQuery::WhatChildHashes(node_addr(index, depth, level)));
+        // depth 1: the node's two direct children
+        queries.push(SyncQuery::WhatChildHashes(
+            node_addr(index, depth, level),
+            Number(1),
+        ));
     }
     let leaf = Address::from_index(AccountIndex(index), depth);
     queries.push(SyncQuery::WhatContents(leaf.into()));
     queries
 }
 
-/// The **staking epoch** ledger root from a (verified) block's consensus state — a
+/// The **staking epoch** ledger root from a (verified) block header's consensus state — a
 /// proven field, and in practice the ledger that live peers actually serve over the
 /// sync-ledger RPC (the tip's *staged* root is not served; see [`verify_account_at_root`]).
 /// Pair this with [`sync_ledger_queries`] to read finalized, proof-anchored balances.
-pub fn staking_epoch_ledger_hash(block: &Block) -> LedgerHash {
-    block
-        .header
+///
+/// Takes the header, not the block: the best-tip RPC yields only a header, and the header
+/// is all the proof covers.
+pub fn staking_epoch_ledger_hash(header: &BlockHeader) -> LedgerHash {
+    header
         .protocol_state
         .body
         .consensus_state
@@ -126,11 +140,10 @@ pub fn staking_epoch_ledger_hash(block: &Block) -> LedgerHash {
         .clone()
 }
 
-/// The **next epoch** ledger root from a (verified) block's consensus state — the other
-/// proven, peer-served sync-ledger target (see [`staking_epoch_ledger_hash`]).
-pub fn next_epoch_ledger_hash(block: &Block) -> LedgerHash {
-    block
-        .header
+/// The **next epoch** ledger root from a (verified) block header's consensus state — the
+/// other proven, peer-served sync-ledger target (see [`staking_epoch_ledger_hash`]).
+pub fn next_epoch_ledger_hash(header: &BlockHeader) -> LedgerHash {
+    header
         .protocol_state
         .body
         .consensus_state
@@ -200,7 +213,7 @@ fn hash_to_fp(h: &LedgerHash) -> Result<Fp, AccountReadError> {
 
 /// Assemble the account at `index` and its Merkle path from the `answers` to
 /// [`sync_ledger_queries(index, depth)`]. **Does not verify** — fold with
-/// [`crate::verify_account_inclusion`] (or call [`verify_account`]) against a verified
+/// [`crate::mesa::verify_account_inclusion`] (or call [`verify_account_at_root`]) against a verified
 /// block before trusting the result.
 pub fn account_with_path(
     index: u64,
@@ -218,8 +231,15 @@ pub fn account_with_path(
     // corresponding bit of `index` (MSB-first); the *other* child is the sibling.
     let mut root_to_leaf = Vec::with_capacity(depth);
     for (level, answer) in answers[..depth].iter().enumerate() {
+        // A depth-1 query is answered with exactly the two children, left then right.
         let (left, right) = match answer {
-            SyncAnswer::ChildHashesAre(l, r) => (l, r),
+            SyncAnswer::ChildHashesAre(hashes) => {
+                let mut hashes = hashes.iter();
+                match (hashes.next(), hashes.next(), hashes.next()) {
+                    (Some(l), Some(r), None) => (l, r),
+                    _ => return Err(AccountReadError::NotChildHashes { level }),
+                }
+            }
             _ => return Err(AccountReadError::NotChildHashes { level }),
         };
         let goes_right = (index >> (depth - level - 1)) & 1 == 1;
@@ -239,7 +259,7 @@ pub fn account_with_path(
             .iter()
             .next()
             .ok_or(AccountReadError::NotContents)
-            .and_then(|a: &MinaBaseAccountBinableArgStableV2| {
+            .and_then(|a: &MesaAccountWire| {
                 Account::try_from(a).map_err(|_| AccountReadError::BadAccount)
             })?,
         _ => return Err(AccountReadError::NotContents),
@@ -275,103 +295,47 @@ pub fn verify_account_at_root(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mina_p2p_messages::list::List;
-    use mina_p2p_messages::v2::MinaBaseLedgerHash0StableV1;
-    use mina_signer::CompressedPubKey;
-    use mina_tree::scan_state::currency::Balance;
-    use mina_tree::{AccountId, BaseLedger, Database, TokenId, V2};
+    use crate::mesa::testing::{
+        ledger_hash, recorded_walk, set_zkapp_state, LedgerPeer, PEER_ACCOUNT_PK,
+    };
 
-    // Answer our own queries from a real mina-tree ledger — i.e. act as the peer the
-    // light node would talk to — so the test exercises the exact query plan + sibling
-    // ordering against mina-tree's own Merkle layout, no live network needed.
-    fn serve(db: &mut Database<V2>, depth: usize, query: &SyncQuery) -> SyncAnswer {
-        match query {
-            SyncQuery::WhatChildHashes(addr) => {
-                let node: Address = addr.into();
-                let l = db.get_inner_hash_at_addr(node.child_left()).unwrap();
-                let r = db.get_inner_hash_at_addr(node.child_right()).unwrap();
-                let wrap = |fp: Fp| LedgerHash::from(MinaBaseLedgerHash0StableV1(fp.into()));
-                SyncAnswer::ChildHashesAre(wrap(l), wrap(r))
-            }
-            // WhatContents at any depth: return the filled accounts under the subtree, in
-            // leaf-index order (a single account when the address is a full-depth leaf).
-            SyncQuery::WhatContents(addr) => {
-                let node: Address = addr.into();
-                let span = 1u64 << (depth - node.length());
-                let base = node.to_index().0 * span;
-                let accounts: List<_> = (0..span)
-                    .filter_map(|k| {
-                        db.get_at_index(AccountIndex(base + k))
-                            .map(|a| (&*a).into())
-                    })
-                    .collect();
-                SyncAnswer::ContentsAre(accounts)
-            }
-            SyncQuery::NumAccounts => unreachable!("not part of an account read"),
-        }
-    }
+    // Real walks: the 36 answers a devnet peer gave for one account of the staking epoch
+    // ledger block 603136 commits to, exactly as they came off the wire. Account 0 is a
+    // plain account; account 92800 is a zkApp that uses all 32 state elements.
+    const DEVNET_EPOCH_LEDGER: &str = "jxsWa4MPQrKmkp9BiDjLrxDGwqnqp1nVUAvBNt4sXbc8UioHtff";
+    const DEVNET_ACCOUNT0_WALK: &[u8] =
+        include_bytes!("../tests/fixtures/devnet-epoch-ledger-account0.bin");
+    const DEVNET_ZKAPP_INDEX: u64 = 92800;
+    const DEVNET_ZKAPP_WALK: &[u8] =
+        include_bytes!("../tests/fixtures/devnet-epoch-ledger-zkapp-92800.bin");
 
     #[test]
-    fn reconstructs_mina_tree_path_for_several_accounts() {
+    fn reconstructs_the_ledgers_path_for_every_account() {
         let depth = 10; // small tree; the logic is depth-agnostic
-        let mut db = Database::create(depth as u8);
+        let peer = LedgerPeer::new(7, depth);
+        let wrong_root = ledger_hash(Fp::from(7u64));
 
-        // A handful of accounts at different leaf positions: one valid public key ×
-        // distinct token ids → distinct account ids → distinct leaf indices (good
-        // left/right path coverage).
-        let pk = CompressedPubKey::from_address(
-            "B62qnzbXmRNo9q32n4SNu2mpB8e7FYYLH8NmaX6oFCBYjjQ8SbD7uzV",
-        )
-        .unwrap();
-        let mut ids = Vec::new();
-        for token in 1u64..=5 {
-            let id = AccountId::new(pk.clone(), TokenId::from(token));
-            let acct = Account::create_with(id.clone(), Balance::from_u64(1000 + token));
-            db.get_or_create_account(id.clone(), acct).unwrap();
-            ids.push(id);
-        }
+        for index in 0..7u64 {
+            let answers = peer.serve(&sync_ledger_queries(index, depth));
+            assert_eq!(answers.len(), depth + 1);
 
-        for id in ids {
-            let index = db.index_of_account(id.clone()).unwrap();
-            let want_path = db.merkle_path_at_index(index);
-            let want_account = *db.get_at_index(index).unwrap();
-
-            // Build the query plan, serve it from the same ledger, assemble back.
-            let queries = sync_ledger_queries(index.0, depth);
-            assert_eq!(queries.len(), depth + 1);
-            let answers: Vec<SyncAnswer> =
-                queries.iter().map(|q| serve(&mut db, depth, q)).collect();
-            let (got_account, got_path) = account_with_path(index.0, depth, &answers).unwrap();
-
-            assert_eq!(got_path, want_path, "assembled path must match mina-tree's");
-            assert_eq!(got_account, want_account, "assembled account must match");
-            // And the assembled path must fold to the real root.
-            assert_eq!(implied_root_for(&got_account, &got_path), db.merkle_root());
-
-            // The full verify-at-root entry point (incl. LedgerHash conversion) accepts
-            // the true root and rejects a wrong one.
-            let root = LedgerHash::from(MinaBaseLedgerHash0StableV1(db.merkle_root().into()));
+            let (account, path) = account_with_path(index, depth, &answers).unwrap();
+            assert_eq!(path, peer.ledger.merkle_path(index as usize));
             assert_eq!(
-                verify_account_at_root(&root, index.0, depth, &answers).unwrap(),
-                want_account
+                verify_account_at_root(&peer.root(), index, depth, &answers),
+                Ok(account)
             );
-            let wrong = LedgerHash::from(MinaBaseLedgerHash0StableV1(Fp::from(7u64).into()));
             assert_eq!(
-                verify_account_at_root(&wrong, index.0, depth, &answers),
+                verify_account_at_root(&wrong_root, index, depth, &answers),
                 Err(AccountReadError::NotIncluded)
             );
         }
     }
 
-    fn implied_root_for(account: &Account, path: &[MerklePath]) -> Fp {
-        crate::implied_root(account, path)
-    }
-
     #[test]
     fn wrong_answer_count_is_rejected() {
-        let err = account_with_path(0, 10, &[]).unwrap_err();
         assert_eq!(
-            err,
+            account_with_path(0, 10, &[]).unwrap_err(),
             AccountReadError::AnswerCountMismatch {
                 expected: 11,
                 got: 0
@@ -380,57 +344,84 @@ mod tests {
     }
 
     #[test]
+    fn child_hashes_of_the_wrong_arity_are_rejected() {
+        let depth = 6;
+        let peer = LedgerPeer::new(3, depth);
+        let mut answers = peer.serve(&sync_ledger_queries(1, depth));
+
+        // A peer answering a depth-1 query with a deeper subtree's leaves.
+        let SyncAnswer::ChildHashesAre(two) = &answers[2] else {
+            panic!("level 2 is a child-hashes answer")
+        };
+        answers[2] = SyncAnswer::ChildHashesAre(two.iter().chain(two.iter()).cloned().collect());
+
+        assert_eq!(
+            account_with_path(1, depth, &answers).unwrap_err(),
+            AccountReadError::NotChildHashes { level: 2 }
+        );
+    }
+
+    #[test]
     fn sweep_reconstructs_every_leaf_index() {
-        // Build a ledger with more accounts than one What_contents batch (2^5 = 32) so
-        // the sweep spans multiple subtrees, then check the reconstructed leaf indices
-        // are exactly 0..n against mina-tree's own indexing.
+        // More accounts than two What_contents batches (2^5 = 32 each).
         let depth = 12;
-        let mut db = Database::create(depth as u8);
-        let pk = CompressedPubKey::from_address(
-            "B62qnzbXmRNo9q32n4SNu2mpB8e7FYYLH8NmaX6oFCBYjjQ8SbD7uzV",
-        )
-        .unwrap();
-        let n: u64 = 70; // > 2 subtrees of 32
-        for token in 1..=n {
-            let id = AccountId::new(pk.clone(), TokenId::from(token));
-            let acct = Account::create_with(id.clone(), Balance::from_u64(token));
-            db.get_or_create_account(id, acct).unwrap();
-        }
+        let n: u64 = 70;
+        let peer = LedgerPeer::new(n, depth);
+        let swept_indices = |start: u64| {
+            let queries = ledger_sweep_queries(start, n, depth);
+            let answers = peer.serve(&queries);
+            let pairs = pubkey_index_pairs(&answers, sweep_base_index(start), depth).unwrap();
+            assert!(pairs.iter().all(|(addr, _)| addr == PEER_ACCOUNT_PK));
+            let mut indices: Vec<u64> = pairs.into_iter().map(|(_, index)| index).collect();
+            indices.sort_unstable();
+            (queries.len(), indices)
+        };
 
-        // Full sweep from 0: every leaf index 0..n.
-        let queries = ledger_sweep_queries(0, n, depth);
-        assert_eq!(
-            queries.len(),
-            (n as usize).div_ceil(32),
-            "one query per 32-account subtree"
-        );
-        let answers: Vec<SyncAnswer> = queries.iter().map(|q| serve(&mut db, depth, q)).collect();
-        let pairs = pubkey_index_pairs(&answers, sweep_base_index(0), depth).unwrap();
-        assert_eq!(pairs.len() as u64, n, "every account is swept exactly once");
-        let mut indices: Vec<u64> = pairs.iter().map(|(_, i)| *i).collect();
-        indices.sort_unstable();
-        assert_eq!(
-            indices,
-            (0..n).collect::<Vec<_>>(),
-            "leaf indices reconstructed exactly"
-        );
-        let want_addr = pk.into_address();
-        assert!(pairs.iter().all(|(addr, _)| addr == &want_addr));
+        // A full sweep: one query per 32-account subtree, every leaf exactly once.
+        assert_eq!(swept_indices(0), (3, (0..n).collect()));
+        // A tail sweep from index 40 starts at its subtree's boundary, 32.
+        assert_eq!(swept_indices(40), (2, (32..n).collect()));
+    }
 
-        // Incremental tail sweep from index 40: must reconstruct indices 40..n (rounded
-        // down to the subtree boundary, index 32), never re-deriving the wrong index.
-        let start = 40;
-        let base = sweep_base_index(start);
-        assert_eq!(base, 32);
-        let tail_q = ledger_sweep_queries(start, n, depth);
-        let tail_a: Vec<SyncAnswer> = tail_q.iter().map(|q| serve(&mut db, depth, q)).collect();
-        let tail = pubkey_index_pairs(&tail_a, base, depth).unwrap();
-        let mut tail_idx: Vec<u64> = tail.iter().map(|(_, i)| *i).collect();
-        tail_idx.sort_unstable();
+    #[test]
+    fn a_real_devnet_walk_folds_to_the_epoch_ledger_root() {
+        let root: LedgerHash = DEVNET_EPOCH_LEDGER.parse().unwrap();
+        let answers = recorded_walk(DEVNET_ACCOUNT0_WALK, LEDGER_DEPTH);
+
+        let account = verify_account_at_root(&root, 0, LEDGER_DEPTH, &answers)
+            .expect("account 0 is in the epoch ledger");
         assert_eq!(
-            tail_idx,
-            (base..n).collect::<Vec<_>>(),
-            "tail sweep reconstructs indices from the subtree boundary"
+            account.public_key.into_address(),
+            "B62qiy32p8kAKnny8ZFwoMhYpBppM1DWVCqAPBYNcXnsAHhnfAAuXgg"
+        );
+
+        // The same answers, claimed for the neighbouring leaf: the last sibling lands on
+        // the wrong side, so the fold misses the root.
+        assert_eq!(
+            verify_account_at_root(&root, 1, LEDGER_DEPTH, &answers),
+            Err(AccountReadError::NotIncluded)
+        );
+    }
+
+    #[test]
+    fn a_real_devnet_zkapp_folds_to_the_epoch_ledger_root() {
+        let root: LedgerHash = DEVNET_EPOCH_LEDGER.parse().unwrap();
+        let mut answers = recorded_walk(DEVNET_ZKAPP_WALK, LEDGER_DEPTH);
+
+        let account = verify_account_at_root(&root, DEVNET_ZKAPP_INDEX, LEDGER_DEPTH, &answers)
+            .expect("the zkApp account is in the epoch ledger");
+        let zkapp = account.zkapp.as_ref().expect("a zkApp account");
+        assert!(
+            zkapp.app_state.iter().all(|field| *field != Fp::from(0u64)),
+            "this account uses all 32 state elements"
+        );
+
+        // Zero the last state element -- one that only exists since Mesa. The real root
+        // no longer accepts the account.
+        set_zkapp_state(&mut answers, 31, Fp::from(0u64));
+        assert_eq!(
+            verify_account_at_root(&root, DEVNET_ZKAPP_INDEX, LEDGER_DEPTH, &answers),
+            Err(AccountReadError::NotIncluded)
         );
     }
 }

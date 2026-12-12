@@ -99,10 +99,10 @@ pub async fn verify_from(
         BlockSource::Node { network, deadline } => {
             let (chain_id, peers) =
                 network_seeds(&network).ok_or(SourceError::UnknownNetwork(network))?;
-            let block = rpc_net::fetch_best_tip(chain_id, peers, deadline)
+            let header = rpc_net::fetch_best_tip(chain_id, peers, deadline)
                 .await
                 .map_err(SourceError::Rpc)?;
-            Ok(verifier.verify_and_extract(&block.header)?)
+            Ok(verifier.verify_and_extract(&header)?)
         }
     }
 }

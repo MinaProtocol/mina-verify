@@ -14,9 +14,8 @@ async fn main() {
 
     println!("RPC get_best_tip on {network} ({} seeds)...", peers.len());
     match rpc_net::fetch_best_tip(chain_id, peers, Duration::from_secs(90)).await {
-        Ok(block) => {
-            let height = block
-                .header
+        Ok(header) => {
+            let height = header
                 .protocol_state
                 .body
                 .consensus_state
@@ -29,8 +28,8 @@ async fn main() {
                 }
                 Err(_) => Verifier::for_network(&network).expect("verifier"),
             };
-            let ok = verifier.verify_block(&block);
-            println!("fetched best tip height {height} via RPC — verify_block = {ok}");
+            let ok = verifier.verify_header(&header);
+            println!("fetched best tip height {height} via RPC — verify_header = {ok}");
             std::process::exit(if ok { 0 } else { 2 });
         }
         Err(e) => {

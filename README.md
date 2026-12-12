@@ -89,6 +89,19 @@ take the new key from a daemon built for that fork (`blockchainVerificationKey`,
 OCaml `print_blockchain_snark_vk` tool), replace the file, and add a block from the new
 chain to the test. Pre-Mesa keys are no longer shipped.
 
+### Account reads
+
+`account_read` reads one account from an untrusted peer and proves it against a ledger
+root taken from a verified block. It speaks the post-Mesa protocol:
+`answer_sync_ledger_query` version 5 and the Mesa account, whose zkApp state is 32 field
+elements wide (`mesa::wire`). Two walks recorded from a devnet peer pin it in the unit
+tests: a plain account, and a zkApp that uses all 32 state elements. Both fold to the
+staking epoch ledger root that devnet block 603136 commits to.
+
+The best-tip RPC (`mina-verify-capture`) is `get_best_tip` version 3, read as far as the
+tip's header. The header is all the proof covers, and a block body with a zkApp command
+is in a layout `mina-p2p-messages` cannot decode.
+
 ### Verifying other networks
 
 `Verifier::with_index_json(&str)` loads any network's key (CLI: `MINA_VK_JSON=<file>`),

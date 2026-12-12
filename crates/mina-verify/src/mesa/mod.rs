@@ -17,6 +17,9 @@ pub mod account;
 pub mod block;
 pub mod json;
 pub mod ledger;
+#[cfg(test)]
+pub(crate) mod testing;
+pub mod wire;
 
 pub use account::{
     default_mesa_zkapp_hash, default_zkapp_hash_of, user_default_permissions, AccountOf,
@@ -27,4 +30,8 @@ pub use account::{
 pub use block::{accounts_accessed, config_account_from_block, staged_ledger_hash};
 pub use ledger::{
     hash_node, implied_root, verify_account_inclusion, MesaLedger, MESA_LEDGER_DEPTH,
+};
+pub use wire::{
+    AnswerSyncLedgerQueryV5, MesaAccountWire, MesaZkappAccountWire, SyncLedgerAnswer,
+    SyncLedgerQuery,
 };
