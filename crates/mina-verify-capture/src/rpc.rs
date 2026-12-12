@@ -29,6 +29,12 @@ use mina_p2p_messages::versioned::Ver;
 const HANDSHAKE_ID: u64 = u64::from_le_bytes(*b"RPC\x00\x00\x00\x00\x00");
 const QUERY_ID: u64 = 1;
 
+/// Upper bound on a single RPC response frame. The length prefix comes from an
+/// untrusted peer; without a cap, `vec![0u8; len]` on a hostile value is an instant
+/// OOM/abort. 32 MiB matches the gossip `max_transmit_size` — comfortably above any
+/// real Mina message, well below a memory-exhaustion threat.
+const MAX_FRAME_LEN: usize = 32 * 1024 * 1024;
+
 /// `coda/rpcs/0.0.1` (no leading `/` — the Mina convention the fork's libp2p allows).
 pub const RPC_PROTOCOL: &str = "coda/rpcs/0.0.1";
 
@@ -134,6 +140,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> RpcConn<S> {
                 .await
                 .map_err(|e| e.to_string())?;
             let len = u64::from_le_bytes(len_buf) as usize;
+            if len > MAX_FRAME_LEN {
+                return Err(format!(
+                    "rpc frame length {len} exceeds cap {MAX_FRAME_LEN} (untrusted peer)"
+                ));
+            }
             let mut buf = vec![0u8; len];
             self.stream
                 .read_exact(&mut buf)
@@ -166,4 +177,87 @@ where
     let mut conn = RpcConn::open(stream).await?;
     let resp = conn.call::<GetBestTipHeaderV3>(&()).await?;
     resp.ok_or_else(|| "peer has no best tip".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::ReplayStream;
+
+    /// The header of devnet block 603106 followed by the first 64 bytes of its body, as a
+    /// Mesa peer sent them. That block holds a zkApp command, so `mina-p2p-messages`
+    /// cannot decode it whole.
+    const DEVNET_603106_HEADER: &[u8] =
+        include_bytes!("../tests/fixtures/devnet-603106-header.bin");
+
+    /// The 8-byte LE length prefix must equal the framed body length.
+    #[test]
+    fn frame_length_prefix_matches_body() {
+        let bytes = handshake_bytes();
+        let declared = u64::from_le_bytes(bytes[..8].try_into().unwrap()) as usize;
+        assert_eq!(declared, bytes.len() - 8, "prefix counts only the body");
+    }
+
+    /// The handshake is a Response with the magic `RPC\0\0\0\0\0` id and a 0x01 body.
+    #[test]
+    fn handshake_shape() {
+        let bytes = handshake_bytes();
+        let mut cursor = &bytes[8..];
+        match MessageHeader::binprot_read(&mut cursor).expect("decode header") {
+            MessageHeader::Response(ResponseHeader { id }) => assert_eq!(id, HANDSHAKE_ID),
+            other => panic!("handshake is not a Response: {other:?}"),
+        }
+        assert_eq!(cursor, b"\x01", "handshake payload byte is 0x01");
+    }
+
+    /// A query for a concrete method frames with a correct length prefix and tag.
+    #[test]
+    fn query_frames_with_valid_prefix() {
+        let bytes = query_bytes::<GetBestTipHeaderV3>(&(), QUERY_ID);
+        let declared = u64::from_le_bytes(bytes[..8].try_into().unwrap()) as usize;
+        assert_eq!(declared, bytes.len() - 8);
+        let mut cursor = &bytes[8..];
+        match MessageHeader::binprot_read(&mut cursor).expect("decode header") {
+            MessageHeader::Query(q) => {
+                assert_eq!(q.version, GetBestTipHeaderV3::VERSION);
+                assert_eq!(q.id, QUERY_ID);
+            }
+            other => panic!("not a Query: {other:?}"),
+        }
+    }
+
+    /// A `get_best_tip` reply is read as far as the tip's header; what follows it in the
+    /// frame is never decoded.
+    #[tokio::test]
+    async fn best_tip_is_read_from_the_header_alone() {
+        // RpcResult::Ok, then the length-prefixed `Some(block …)` cut short inside the body.
+        let mut some_block = vec![1u8];
+        some_block.extend_from_slice(DEVNET_603106_HEADER);
+        let mut payload = vec![0u8];
+        binprot::Nat0(some_block.len() as u64)
+            .binprot_write(&mut payload)
+            .unwrap();
+        payload.extend_from_slice(&some_block);
+        let reply = frame(
+            &MessageHeader::Response(ResponseHeader { id: QUERY_ID }),
+            &payload,
+        );
+
+        let header = rpc_best_tip(ReplayStream::new(reply))
+            .await
+            .expect("the header decodes without the rest of the block");
+        let consensus = &header.protocol_state.body.consensus_state;
+        assert_eq!(consensus.blockchain_length.as_u32(), 603106);
+    }
+
+    /// A hostile length prefix must be rejected before allocation, not OOM the node.
+    #[tokio::test]
+    async fn oversized_frame_is_rejected_not_allocated() {
+        let huge = u64::MAX.to_le_bytes().to_vec();
+        let mut conn = RpcConn::open(ReplayStream::new(huge))
+            .await
+            .expect("handshake");
+        let err = conn.call::<GetBestTipHeaderV3>(&()).await.unwrap_err();
+        assert!(err.contains("exceeds cap"), "unexpected error: {err}");
+    }
 }
