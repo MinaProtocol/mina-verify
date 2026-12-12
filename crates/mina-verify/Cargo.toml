@@ -34,3 +34,7 @@ mina-curves = { workspace = true }
 mina-p2p-messages = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true }
+
+[[bench]]
+name = "verify"
+harness = false

@@ -5,6 +5,7 @@ members = [
     "crates/mina-verify-capture",
     "crates/mina-verify-cli",
     "crates/mina-verify-monitor",
+    "crates/mina-verify-wasm",
     "crates/mina-verify-server",
 ]
 
@@ -45,3 +46,9 @@ num-rational = { git = "https://github.com/openmina/num-rational", branch = "reb
 # [workspace.dependencies] above and in the mina-rust-ab84160 worktree's workspace,
 # so no [patch] redirect is needed. (A patch could not be used because the local
 # crates are v0.6.0 while the old git deps resolved to v0.3.0.)
+
+# The openmina `rebase-onstack` num-bigint fork ICEs the compiler at opt-level=3 on
+# wasm (rustc ICE in ty/sty.rs). Build just that crate at a lower opt-level; the rest
+# of the workspace stays fully optimized.
+[profile.release.package.num-bigint]
+opt-level = 1

@@ -115,6 +115,21 @@ impl std::error::Error for VerifierError {}
 
 static WORKDIR: Once = Once::new();
 
+/// Scratch dir mina-tree uses only for failure debug dumps. `std::env::temp_dir()`
+/// panics on wasm ("no filesystem on this platform"), so use a placeholder path there
+/// — verification never actually writes unless a proof fails, and on wasm a failing
+/// proof just won't produce a dump.
+fn default_work_dir() -> std::path::PathBuf {
+    #[cfg(target_family = "wasm")]
+    {
+        std::path::PathBuf::from("/tmp")
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        std::env::temp_dir()
+    }
+}
+
 /// A block verifier bound to one network's blockchain verification key.
 pub struct Verifier {
     network: String,
@@ -133,7 +148,7 @@ impl Verifier {
             return Err(VerifierError::UnknownNetwork(network.to_string()));
         }
         // verify_block writes a debug dump on failure; give it a work dir once.
-        WORKDIR.call_once(|| mina_core::set_work_dir(std::env::temp_dir()));
+        WORKDIR.call_once(|| mina_core::set_work_dir(default_work_dir()));
         // init() must run before any global() access (global() lazily defaults to
         // devnet). If it's already set, confirm it matches what we asked for.
         if mina_core::NetworkConfig::init(network).is_err() {
@@ -156,7 +171,7 @@ impl Verifier {
     /// not embedded in mina-tree (mesa-mut, future hardforks) or to override a stale
     /// embedded one (mainnet). No global network config is required.
     pub fn with_index_json(json: &str) -> Result<Self, VerifierError> {
-        WORKDIR.call_once(|| mina_core::set_work_dir(std::env::temp_dir()));
+        WORKDIR.call_once(|| mina_core::set_work_dir(default_work_dir()));
         let index =
             verifier_index::verifier_index_auto(json).map_err(VerifierError::InvalidIndexJson)?;
         Ok(Self {
