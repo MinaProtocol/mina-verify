@@ -44,6 +44,13 @@ pub use verifier_index::{verifier_index_auto, verifier_index_from_json};
 pub mod account;
 pub use account::{implied_root, ledger_root, verify_account_inclusion};
 
+pub mod account_read;
+pub use account_read::{
+    account_with_path, ledger_sweep_queries, next_epoch_ledger_hash, pubkey_index_pairs,
+    staking_epoch_ledger_hash, sweep_base_index, sync_ledger_queries, verify_account_at_root,
+    AccountReadError, CONTENTS_SUBTREE_HEIGHT, LEDGER_DEPTH,
+};
+
 /// Mesa (transaction version 3) ledger support. Mesa widened the zkApp application state
 /// from 8 field elements to 32, so mina-tree's `Account` cannot represent -- or hash -- a
 /// mesa account. `mesa` supplies the account model and its Merkle ledger.
