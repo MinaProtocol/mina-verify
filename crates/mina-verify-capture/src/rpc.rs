@@ -6,8 +6,11 @@
 //! Wire protocol (reverse-engineered from openmina's rpc_kernel):
 //!   message = [8-byte LE length][binprot MessageHeader][payload]
 //!   on open: Handshake = a Response with id = b"RPC\0\0\0\0\0", payload 0x01
-//!   query:   MessageHeader::Query(QueryHeader{tag:"get_best_tip", version:2, id}) + NeedsLength(())
+//!   query:   MessageHeader::Query(QueryHeader{tag:"get_best_tip", version:3, id}) + NeedsLength(())
 //!   reply:   MessageHeader::Response{id} + RpcResult<NeedsLength<GetBestTipV2Response>, Error>
+//!
+//! Mesa daemons serve `get_best_tip` at version 3 only; the reply is read as far as the
+//! tip's header ([`GetBestTipHeaderV3`]).
 //!
 //! Transport: [`crate::rpc_net`] opens the `coda/rpcs/0.0.1` substream (a custom libp2p
 //! `ConnectionHandler` over the fork's libp2p) and hands the stream to [`rpc_best_tip`].
@@ -16,18 +19,41 @@
 
 use binprot::{BinProtRead, BinProtWrite};
 use libp2p::futures::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use mina_p2p_messages::rpc::GetBestTipV2;
 use mina_p2p_messages::rpc_kernel::{
     MessageHeader, NeedsLength, QueryHeader, QueryPayload, ResponseHeader, ResponsePayload,
-    RpcMethod,
+    RpcMethod, RpcTag,
 };
-use mina_p2p_messages::v2::MinaBlockBlockStableV2;
+use mina_p2p_messages::v2::MinaBlockHeaderStableV2;
+use mina_p2p_messages::versioned::Ver;
 
 const HANDSHAKE_ID: u64 = u64::from_le_bytes(*b"RPC\x00\x00\x00\x00\x00");
 const QUERY_ID: u64 = 1;
 
 /// `coda/rpcs/0.0.1` (no leading `/` — the Mina convention the fork's libp2p allows).
 pub const RPC_PROTOCOL: &str = "coda/rpcs/0.0.1";
+
+/// `get_best_tip`, version 3 — the only version Mesa daemons serve — read as far as the
+/// tip's header.
+///
+/// The full reply is `Option<{ data: block, proof: (state body hashes, block) }>`, and a
+/// block is its header followed by its body. Bin_prot puts nothing between fields, so
+/// `Option<header>` is a prefix of that reply and decodes on its own; the rest of the
+/// frame is dropped.
+///
+/// That is deliberate. The header carries everything a light node verifies and reads (the
+/// blockchain proof and the protocol state). The body can hold zkApp commands, which are
+/// in the Mesa layout (32 state elements) that `mina-p2p-messages` cannot decode, so
+/// reading the whole block would fail on any tip that includes one.
+#[derive(Debug)]
+pub struct GetBestTipHeaderV3;
+
+impl RpcMethod for GetBestTipHeaderV3 {
+    const NAME: RpcTag = b"get_best_tip";
+    const NAME_STR: &'static str = "get_best_tip";
+    const VERSION: Ver = 3;
+    type Query = ();
+    type Response = Option<MinaBlockHeaderStableV2>;
+}
 
 /// `[8-byte LE length][header][payload]` framing.
 fn frame(header: &MessageHeader, payload: &[u8]) -> Vec<u8> {
@@ -132,13 +158,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> RpcConn<S> {
     }
 }
 
-/// Convenience: `get_best_tip` over an open stream → the tip block.
-pub async fn rpc_best_tip<S>(stream: S) -> Result<MinaBlockBlockStableV2, String>
+/// Convenience: `get_best_tip` over an open stream → the tip's header.
+pub async fn rpc_best_tip<S>(stream: S) -> Result<MinaBlockHeaderStableV2, String>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let mut conn = RpcConn::open(stream).await?;
-    let resp = conn.call::<GetBestTipV2>(&()).await?;
-    let tip = resp.ok_or_else(|| "peer has no best tip".to_string())?;
-    Ok(tip.data)
+    let resp = conn.call::<GetBestTipHeaderV3>(&()).await?;
+    resp.ok_or_else(|| "peer has no best tip".to_string())
 }
