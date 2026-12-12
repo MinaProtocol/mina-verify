@@ -187,14 +187,17 @@ mod pickles {
             .map_err(|_| format!("expected {N} commitments"))
     }
 
+    /// A kimchi-format index (pre-Mesa devnet) used only to fill the `#[serde(skip)]`
+    /// fields of a [`VerifierIndex`]; it is never verified against.
+    const KIMCHI_INDEX_TEMPLATE: &str = include_str!("data/devnet_blockchain_verifier_index.json");
+
     pub fn verifier_index_from_pickles_json(json: &str) -> Result<VerifierIndex<Fq>, String> {
         let vk: PicklesVk = serde_json::from_str(json).map_err(|e| e.to_string())?;
 
         // A valid kimchi index to borrow the `#[serde(skip)]` fields from; `finalize`
         // recomputes all of them for the actual domain, so the values are placeholders.
         let template: VerifierIndex<Fq> =
-            serde_json::from_str(crate::Verifier::embedded_index_json("devnet").unwrap())
-                .map_err(|e| e.to_string())?;
+            serde_json::from_str(KIMCHI_INDEX_TEMPLATE).map_err(|e| e.to_string())?;
 
         let domain = Radix2EvaluationDomain::<Fq>::new(1usize << vk.index.domain.log_size_of_group)
             .ok_or_else(|| "invalid domain size".to_string())?;

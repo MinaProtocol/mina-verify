@@ -40,35 +40,32 @@ is `verify_block(&header, &BlockVerifier::make(), &get_srs::<Fp>())`. Only
 
 `Verifier::for_network("devnet"|"mainnet")` (or `MINA_NETWORK=…` for the binaries).
 
-- **devnet** — fully working (verified live blocks + a real fork).
-- **mainnet** — wired, but the mainnet blockchain verifier index embedded in
-  `mina-rust@ab69eaed` is in a stale JSON format (`"domain"` as an array vs the
-  current hex-string), so it won't parse. `for_network("mainnet")` returns a clean
-  `VerifierError::VerificationKeyUnavailable` rather than panicking. **Fix:**
-  regenerate that index in the current format upstream (we own `mina-rust`) —
-  `mina-rust`'s `precalculate_block_verifier_index_and_srs` produces it.
-- **mesa-mut** (hardfork network) — capture works and blocks **decode** with our
-  types, but it's a different circuit: blocks do not verify against the devnet (or
-  mainnet) VK, and no mesa-mut verifier index is embedded. Verifying it needs a
-  caller-supplied VK (see below).
+Both networks are past the Mesa hardfork, and the crate ships the blockchain
+verification key each one uses now (`crates/mina-verify/src/data/*_mesa_blockchain_vk.json`).
+The keys are the Pickles `{ commitments, index, data }` JSON a daemon reports as
+`blockchainVerificationKey` over GraphQL, and each is pinned by a real block in
+`tests/post_mesa_networks.rs`: a devnet block verifies on the devnet key and is rejected
+on the mainnet key, and the other way round.
 
-### Verifying arbitrary networks (mesa-mut, future forks)
+A verification key is the trust root, and a hardfork replaces it. After the next fork,
+take the new key from a daemon built for that fork (`blockchainVerificationKey`, or the
+OCaml `print_blockchain_snark_vk` tool), replace the file, and add a block from the new
+chain to the test. Pre-Mesa keys are no longer shipped.
 
-Verification is gated on having the network's blockchain verifier index. mina-tree
-embeds only devnet (current) and mainnet (stale). `Verifier::with_index_json(&str)` loads any network's blockchain verifier index
-(CLI: `MINA_VK_JSON=<file>`). It re-implements mina-tree's finalization with public
-kimchi APIs, so no upstream change is needed — proven equivalent to the embedded VK
-on a live devnet block. To verify **mesa-mut** or **mainnet**, supply their index
-JSON in the current hex-string format (regenerate via `mina-rust`'s
-`precalculate_block_verifier_index_and_srs`, or convert a node's
-`blockchainVerificationKey`).
+### Verifying other networks
+
+`Verifier::with_index_json(&str)` loads any network's key (CLI: `MINA_VK_JSON=<file>`),
+in either the Pickles form above or the kimchi `VerifierIndex` form mina-tree emits. Use
+it for a private network or a fork this crate does not know yet.
 
 ## Dependency note
 
-Pinned to `o1-labs/mina-rust @ ab69eaed` and `o1-labs/proof-systems @ 0.3.0`.
-**Upstream (OpenMina) is unmaintained** — before this matters in production, fork
-those repos (and the `o1-labs/rust-libp2p` fork) under o1-labs control and repoint
-the workspace dependencies, so a deleted/rewritten upstream can't break the build.
+Built on `o1-labs/proof-systems @ ab84160` (kimchi 0.6.0), the proof system Mesa blocks
+need, and on a fork of `mina-rust` that compiles against it
+(`dkijania/mina-rust @ 49cc4ea`, two commits on top of `o1-labs/mina-rust @ ab69eaed`).
+The fork has to move under o1-labs before this is relied on in production, together
+with the `o1-labs/rust-libp2p` fork, so a deleted or rewritten upstream cannot break the
+build.
 
 ## Status
 
@@ -103,8 +100,7 @@ This crate is meant to be a backend other tools build on:
   signals as a service.
 - **Trustless reads (B → C)** — add an RPC block/account source (reliable on mainnet
   + clean binprot accounts), then account/Merkle-inclusion verification on top.
-- Regenerate the mainnet / supply the mesa-mut verifier index (see *Networks*);
-  mobile (UniFFI/WASM) binding.
+- Mobile (UniFFI/WASM) binding.
 
 ## Run the live monitor
 
