@@ -16,7 +16,7 @@ block bytes (untrusted) → decode → VERIFY proof → ingest only if valid →
 ## Core loop
 
 ```rust
-use mina_verify::{block_from_gossip_payload, ChainMonitor, Ingest, Verifier};
+use mina_verify::{header_from_gossip_payload, ChainMonitor, Ingest, Verifier};
 use mina_verify_capture::{network_seeds, subscribe_blocks};
 use std::{ops::ControlFlow, sync::mpsc};
 
@@ -27,8 +27,8 @@ let (tx, rx) = mpsc::channel::<Vec<u8>>();
 // Verification is multi-second CPU — run it OFF the gossip loop (worker thread/pool).
 std::thread::spawn(move || {
     while let Ok(payload) = rx.recv() {
-        let Ok(block) = block_from_gossip_payload(&payload) else { continue };
-        match verifier.verify_tip(block) {                  // ← verify-before-ingest
+        let Ok(header) = header_from_gossip_payload(&payload) else { continue };
+        match verifier.verify_tip(header) {                  // ← verify-before-ingest
             Ok(Some(tip)) => match monitor.ingest(&tip) {
                 Ingest::Genesis | Ingest::Extend { .. } => persist_canonical(&tip),
                 Ingest::Reorg { common_ancestor, depth, .. } => {
@@ -55,10 +55,12 @@ subscribe_blocks(chain_id, peers, None, |payload| {
 
 - `Verifier::for_network("devnet"|"mainnet") -> Result<_, VerifierError>` ·
   `with_index_json(&str)` (any network) · `verify_block(&Block) -> bool` ·
-  `verify_header(&BlockHeader) -> bool` · `verify_tip(Block) -> Result<Option<VerifiedTip>, _>`
+  `verify_header(&BlockHeader) -> bool` · `verify_tip(BlockHeader) -> Result<Option<VerifiedTip>, _>`
+- `header_from_gossip_payload(&[u8])` (gossip wire) → `BlockHeader`. It reads the header
+  only, so it also works for blocks with zkApp commands.
 - `block_from_gossip_payload(&[u8])` (gossip wire) · `block_from_binprot(&[u8])`
   (raw block, e.g. from RPC/archive) → `Block`
-- `VerifiedTip`: `.block()` `.state_hash()` `.consensus_state()` `.height()`
+- `VerifiedTip`: `.header()` `.state_hash()` `.consensus_state()` `.height()`
 - `ChainMonitor::ingest(&tip) -> Ingest`
   (`Genesis / Extend / Reorg{common_ancestor,depth} / Fork / Behind / Duplicate / Unlinked`),
   `.best()`, `.best_height()`

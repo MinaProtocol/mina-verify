@@ -9,8 +9,8 @@
 //! ```no_run
 //! # let payload: Vec<u8> = Vec::new(); // a captured gossip payload
 //! let verifier = mina_verify::Verifier::devnet();
-//! let block = mina_verify::block_from_gossip_payload(&payload)?;
-//! assert!(verifier.verify_block(&block));
+//! let header = mina_verify::header_from_gossip_payload(&payload)?;
+//! assert!(verifier.verify_header(&header));
 //! # Ok::<(), mina_verify::DecodeError>(())
 //! ```
 //!
@@ -239,7 +239,7 @@ impl Verifier {
 /// Error decoding a consensus-gossip payload into a block.
 #[derive(Debug)]
 pub enum DecodeError {
-    /// Payload shorter than the 8-byte length prefix.
+    /// Payload ends before the gossip message starts (8-byte length prefix, then a tag).
     TooShort,
     /// binprot decoding failed.
     Binprot(binprot::Error),
@@ -263,10 +263,34 @@ impl From<binprot::Error> for DecodeError {
     }
 }
 
-/// Decode a Mina consensus-gossip payload into a block.
+/// The bin_prot tag of `GossipNetMessageV2::NewState`, the message that carries a block.
+const NEW_STATE_TAG: u8 = 0;
+
+/// Decode the header of the block a Mina consensus-gossip payload carries.
+///
+/// The on-wire payload is `[8-byte LE length][GossipNetMessageV2 binprot]`; only a
+/// `NewState` message carries a block. A block is its header followed by its body, and
+/// bin_prot puts nothing between fields, so the header is read on its own and the body
+/// is never decoded.
+///
+/// Prefer this to [`block_from_gossip_payload`]. The header is all the proof covers, and
+/// the body of a post-Mesa block that includes a zkApp command is in a layout
+/// `mina-p2p-messages` cannot decode.
+pub fn header_from_gossip_payload(payload: &[u8]) -> Result<BlockHeader, DecodeError> {
+    match payload.get(8..).and_then(<[u8]>::split_first) {
+        None => Err(DecodeError::TooShort),
+        Some((&NEW_STATE_TAG, mut block)) => Ok(BlockHeader::binprot_read(&mut block)?),
+        Some(_) => Err(DecodeError::NotABlock),
+    }
+}
+
+/// Decode a Mina consensus-gossip payload into a whole block.
 ///
 /// The on-wire payload is `[8-byte LE length][GossipNetMessageV2 binprot]`; only a
 /// `NewState` message carries a block. The 8-byte prefix is stripped here.
+///
+/// This fails on a post-Mesa block that includes a zkApp command (see
+/// [`header_from_gossip_payload`], which is what verification needs).
 pub fn block_from_gossip_payload(payload: &[u8]) -> Result<Block, DecodeError> {
     if payload.len() < 8 {
         return Err(DecodeError::TooShort);

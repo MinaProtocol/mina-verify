@@ -10,26 +10,28 @@
 use mina_core::consensus::{consensus_take, is_short_range_fork as core_is_short_range_fork};
 use mina_p2p_messages::bigint::InvalidBigInt;
 use mina_p2p_messages::v2::{
-    ConsensusProofOfStakeDataConsensusStateValueStableV2 as ConsensusState, MinaBlockBlockStableV2,
-    StateHash,
+    ConsensusProofOfStakeDataConsensusStateValueStableV2 as ConsensusState, StateHash,
 };
 
-use crate::Verifier;
+use crate::{BlockHeader, Verifier};
 
-/// A block whose blockchain SNARK proof has been verified, bound to its state hash.
+/// A block header whose blockchain SNARK proof has been verified, bound to its state hash.
 ///
 /// Constructed only via [`Verifier::verify_tip`], so a `VerifiedTip` is proof of
 /// "this block is valid for the network" — fork-choice never sees an unverified tip.
+///
+/// It holds the header, not the block: the proof covers the protocol state, which is in
+/// the header, and says nothing about the body.
 #[derive(Clone)]
 pub struct VerifiedTip {
-    block: MinaBlockBlockStableV2,
+    header: BlockHeader,
     state_hash: StateHash,
 }
 
 impl VerifiedTip {
-    /// The full verified block.
-    pub fn block(&self) -> &MinaBlockBlockStableV2 {
-        &self.block
+    /// The verified header.
+    pub fn header(&self) -> &BlockHeader {
+        &self.header
     }
     /// The block's state hash (computed, not trusted from the source).
     pub fn state_hash(&self) -> &StateHash {
@@ -37,7 +39,7 @@ impl VerifiedTip {
     }
     /// The consensus state used by fork-choice.
     pub fn consensus_state(&self) -> &ConsensusState {
-        &self.block.header.protocol_state.body.consensus_state
+        &self.header.protocol_state.body.consensus_state
     }
     /// Blockchain length (height).
     pub fn height(&self) -> u32 {
@@ -46,19 +48,16 @@ impl VerifiedTip {
 }
 
 impl Verifier {
-    /// Verify a block's proof and, if valid, bind it to its computed state hash.
+    /// Verify a header's proof and, if valid, bind it to its computed state hash.
     ///
     /// Returns `Ok(None)` if the proof does not verify, `Ok(Some(tip))` if it does,
-    /// and `Err` only if the block contains a malformed field (invalid bigint).
-    pub fn verify_tip(
-        &self,
-        block: MinaBlockBlockStableV2,
-    ) -> Result<Option<VerifiedTip>, InvalidBigInt> {
-        if !self.verify_block(&block) {
+    /// and `Err` only if the header contains a malformed field (invalid bigint).
+    pub fn verify_tip(&self, header: BlockHeader) -> Result<Option<VerifiedTip>, InvalidBigInt> {
+        if !self.verify_header(&header) {
             return Ok(None);
         }
-        let state_hash = block.try_hash()?;
-        Ok(Some(VerifiedTip { block, state_hash }))
+        let state_hash = header.try_hash()?;
+        Ok(Some(VerifiedTip { header, state_hash }))
     }
 }
 

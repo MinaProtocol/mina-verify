@@ -9,18 +9,18 @@
 
 use std::process::exit;
 
-use mina_verify::{block_from_gossip_payload, ChainMonitor, Ingest, VerifiedTip, Verifier};
+use mina_verify::{header_from_gossip_payload, ChainMonitor, Ingest, VerifiedTip, Verifier};
 
 fn load_and_verify(verifier: &Verifier, path: &str) -> VerifiedTip {
     let bytes = std::fs::read(path).unwrap_or_else(|e| {
         eprintln!("error: cannot read {path}: {e}");
         exit(2);
     });
-    let block = block_from_gossip_payload(&bytes).unwrap_or_else(|e| {
+    let header = header_from_gossip_payload(&bytes).unwrap_or_else(|e| {
         eprintln!("error: {path}: {e}");
         exit(2);
     });
-    match verifier.verify_tip(block) {
+    match verifier.verify_tip(header) {
         Ok(Some(tip)) => tip,
         Ok(None) => {
             println!("{path}: verify_block = false (proof rejected)");

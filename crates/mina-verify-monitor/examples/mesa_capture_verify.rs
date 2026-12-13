@@ -1,7 +1,7 @@
 // Capture a live mesa-mut block off gossip (mesa types, no re-serialization) and
 // verify it with the mesa VK — definitive end-to-end test on the mesa kimchi stack.
 //   cargo run --example mesa_capture_verify -p mina-verify-monitor -- <mesa_vk.json>
-use mina_verify::{block_from_gossip_payload, Verifier};
+use mina_verify::{header_from_gossip_payload, Verifier};
 use mina_verify_capture::subscribe_blocks;
 use std::ops::ControlFlow;
 use std::time::Duration;
@@ -44,26 +44,24 @@ async fn main() {
         PEERS,
         Some(Duration::from_secs(300)),
         |payload| {
-            let block = match block_from_gossip_payload(payload) {
-                Ok(b) => b,
+            let header = match header_from_gossip_payload(payload) {
+                Ok(h) => h,
                 Err(e) => {
                     eprintln!("decode err: {e}");
                     return ControlFlow::Continue(());
                 }
             };
-            let h = block
-                .header
+            let h = header
                 .protocol_state
                 .body
                 .consensus_state
                 .blockchain_length
                 .as_u32();
-            let sh = block
-                .header
+            let sh = header
                 .try_hash()
                 .map(|x| x.to_string())
                 .unwrap_or_else(|e| format!("{e:?}"));
-            let ok = verifier.verify_block(&block);
+            let ok = verifier.verify_header(&header);
             println!("\nmesa-mut block height {h} computed_state_hash={sh} -> verify_block = {ok}");
             done = true;
             ControlFlow::Break(())
