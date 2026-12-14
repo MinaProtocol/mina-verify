@@ -74,7 +74,7 @@ pub fn network_seeds(network: &str) -> Option<(&'static str, &'static [&'static 
 /// payload (`[8-byte len][GossipNetMessageV2 binprot]`) of each `NewState` (block).
 ///
 /// Runs until `on_block` returns [`ControlFlow::Break`] or `deadline` elapses. The
-/// payload is in the exact form [`mina_verify::block_from_gossip_payload`] expects.
+/// payload is in the exact form [`mina_verify::header_from_gossip_payload`] expects.
 pub async fn subscribe_blocks<F, T>(
     chain_id: &str,
     peers: &[&str],

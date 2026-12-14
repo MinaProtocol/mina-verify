@@ -105,12 +105,7 @@ impl ChainMonitor {
         if self.nodes.contains_key(&key) {
             return Ingest::Duplicate;
         }
-        let prev = tip
-            .block()
-            .header
-            .protocol_state
-            .previous_state_hash
-            .to_string();
+        let prev = tip.header().protocol_state.previous_state_hash.to_string();
         let height = tip.height();
         self.insert(
             key.clone(),
