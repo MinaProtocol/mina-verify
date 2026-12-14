@@ -22,10 +22,11 @@ use void::Void;
 use crate::rpc::RpcConn;
 use crate::transport::ed25519::{Keypair as EdKeypair, SecretKey};
 use binprot::{BinProtRead, BinProtWrite};
-use mina_p2p_messages::common::LedgerHashV1;
+use mina_p2p_messages::common::{LedgerHashV1, StateBodyHashV1, StateHashV1};
 use mina_p2p_messages::core;
+use mina_p2p_messages::rpc::GetTransitionChainProofV1ForV2;
 use mina_p2p_messages::rpc_kernel::{RpcMethod, RpcResult};
-use mina_p2p_messages::v2::{LedgerHash, MinaBlockHeaderStableV2};
+use mina_p2p_messages::v2::{LedgerHash, MinaBlockHeaderStableV2, StateHash};
 
 const RPC_PROTOCOL: StreamProtocol = StreamProtocol::new("coda/rpcs/0.0.1");
 
@@ -260,4 +261,74 @@ where
         r = run => r,
         _ = tokio::time::sleep(deadline) => Err("deadline reached before sync-ledger answers".into()),
     }
+}
+
+/// Connect to a peer, make one RPC call and return its response, keeping the swarm polled
+/// while the call runs.
+async fn call_once<M>(
+    chain_id: &str,
+    peers: &[&str],
+    query: M::Query,
+    deadline: Duration,
+) -> Result<M::Response, String>
+where
+    M: RpcMethod,
+    M::Query: BinProtWrite + Clone,
+    M::Response: BinProtRead,
+{
+    let addrs: Vec<Multiaddr> = peers
+        .iter()
+        .map(|s| s.parse().map_err(|e| format!("peer {s}: {e}")))
+        .collect::<Result<_, _>>()?;
+    let local_key: libp2p::identity::Keypair = EdKeypair::from(SecretKey::generate()).into();
+    let pnet_input = format!("/coda/0.0.1/{chain_id}");
+    let mut swarm = crate::transport::swarm(
+        local_key,
+        pnet_input.as_bytes(),
+        Vec::<Multiaddr>::new(),
+        addrs.iter().cloned(),
+        RpcBehaviour::default(),
+    );
+
+    let run = async {
+        let stream = loop {
+            if let Some(SwarmEvent::Behaviour(stream)) = swarm.next().await {
+                break stream;
+            }
+        };
+        let call = async {
+            let mut conn = RpcConn::open(stream).await?;
+            conn.call::<M>(&query).await
+        };
+        let mut call = std::pin::pin!(call);
+        loop {
+            tokio::select! {
+                _ = swarm.next() => {}
+                r = &mut call => return r,
+            }
+        }
+    };
+
+    tokio::select! {
+        r = run => r,
+        _ = tokio::time::sleep(deadline) => Err(format!("deadline reached before {} answered", M::NAME_STR)),
+    }
+}
+
+/// Ask a peer to prove that `target` descends from an older block
+/// (`get_transition_chain_proof`, version 1). The answer is the older block's state hash
+/// and the body hashes of the blocks from there to `target`; check it with
+/// `mina_verify::verify_transition_chain`. `None` when the peer does not have `target`.
+///
+/// Peers rate-limit this RPC (three calls a minute each).
+pub async fn fetch_transition_chain_proof(
+    chain_id: &str,
+    peers: &[&str],
+    target: &StateHash,
+    deadline: Duration,
+) -> Result<Option<(StateHashV1, Vec<StateBodyHashV1>)>, String> {
+    let query: StateHashV1 = target.inner().0.clone();
+    let proof =
+        call_once::<GetTransitionChainProofV1ForV2>(chain_id, peers, query, deadline).await?;
+    Ok(proof.map(|(init, body_hashes)| (init, body_hashes.into_iter().collect())))
 }
