@@ -43,6 +43,9 @@ pub use verifier_index::{verifier_index_auto, verifier_index_from_json};
 pub mod account;
 pub use account::{implied_root, ledger_root, verify_account_inclusion};
 
+pub mod ancestry;
+pub use ancestry::{verify_transition_chain, AncestryError};
+
 pub mod account_read;
 pub use account_read::{
     account_with_path, ledger_sweep_queries, next_epoch_ledger_hash, pubkey_index_pairs,

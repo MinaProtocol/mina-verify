@@ -16,16 +16,17 @@ use libp2p::swarm::{
     KeepAlive, NetworkBehaviour, PollParameters, Stream, StreamProtocol, SubstreamProtocol,
     SwarmEvent, THandler, THandlerInEvent, THandlerOutEvent, ToSwarm,
 };
-use libp2p::{Multiaddr, PeerId};
+use libp2p::{Multiaddr, PeerId, Swarm};
 use void::Void;
 
 use crate::rpc::RpcConn;
 use crate::transport::ed25519::{Keypair as EdKeypair, SecretKey};
 use binprot::{BinProtRead, BinProtWrite};
-use mina_p2p_messages::common::LedgerHashV1;
+use mina_p2p_messages::common::{LedgerHashV1, StateBodyHashV1, StateHashV1};
 use mina_p2p_messages::core;
+use mina_p2p_messages::rpc::GetTransitionChainProofV1ForV2;
 use mina_p2p_messages::rpc_kernel::{RpcMethod, RpcResult};
-use mina_p2p_messages::v2::{LedgerHash, MinaBlockHeaderStableV2};
+use mina_p2p_messages::v2::{LedgerHash, MinaBlockHeaderStableV2, StateHash};
 
 const RPC_PROTOCOL: StreamProtocol = StreamProtocol::new("coda/rpcs/0.0.1");
 
@@ -260,4 +261,92 @@ where
         r = run => r,
         _ = tokio::time::sleep(deadline) => Err("deadline reached before sync-ledger answers".into()),
     }
+}
+
+/// Connect to a peer, make one RPC call and return its response.
+async fn call_once<M>(
+    chain_id: &str,
+    peers: &[&str],
+    query: M::Query,
+    deadline: Duration,
+) -> Result<M::Response, String>
+where
+    M: RpcMethod,
+    M::Query: BinProtWrite + Clone,
+    M::Response: BinProtRead,
+{
+    let mut swarm = rpc_swarm(chain_id, peers)?;
+    let run = async {
+        let stream = first_rpc_stream(&mut swarm).await;
+        let call = async {
+            let mut conn = RpcConn::open(stream).await?;
+            conn.call::<M>(&query).await
+        };
+        while_polling(&mut swarm, call).await
+    };
+    tokio::select! {
+        r = run => r,
+        _ = tokio::time::sleep(deadline) => Err(format!("deadline reached before {} answered", M::NAME_STR)),
+    }
+}
+
+/// A swarm that dials `peers` on `chain_id`'s private network and opens one RPC stream on
+/// each connection.
+fn rpc_swarm(chain_id: &str, peers: &[&str]) -> Result<Swarm<RpcBehaviour>, String> {
+    let addrs: Vec<Multiaddr> = peers
+        .iter()
+        .map(|s| s.parse().map_err(|e| format!("peer {s}: {e}")))
+        .collect::<Result<_, _>>()?;
+    let local_key: libp2p::identity::Keypair = EdKeypair::from(SecretKey::generate()).into();
+    let pnet_input = format!("/coda/0.0.1/{chain_id}");
+    Ok(crate::transport::swarm(
+        local_key,
+        pnet_input.as_bytes(),
+        Vec::<Multiaddr>::new(),
+        addrs,
+        RpcBehaviour::default(),
+    ))
+}
+
+/// Drive the swarm until the first peer connects and its RPC stream is open.
+async fn first_rpc_stream(swarm: &mut Swarm<RpcBehaviour>) -> Stream {
+    loop {
+        if let Some(SwarmEvent::Behaviour(stream)) = swarm.next().await {
+            return stream;
+        }
+    }
+}
+
+/// Run `work` while still polling the swarm. libp2p does nothing on its own: dials finish,
+/// connection events are delivered and other peers' connections get handled only while the
+/// swarm is polled. A swarm left alone during a call can stall it.
+async fn while_polling<T>(
+    swarm: &mut Swarm<RpcBehaviour>,
+    work: impl std::future::Future<Output = T>,
+) -> T {
+    let mut work = std::pin::pin!(work);
+    loop {
+        tokio::select! {
+            _ = swarm.next() => {}
+            r = &mut work => return r,
+        }
+    }
+}
+
+/// Ask a peer to prove that `target` descends from an older block
+/// (`get_transition_chain_proof`, version 1). The answer is the older block's state hash
+/// and the body hashes of the blocks from there to `target`; check it with
+/// `mina_verify::verify_transition_chain`. `None` when the peer does not have `target`.
+///
+/// Peers rate-limit this RPC (three calls a minute each).
+pub async fn fetch_transition_chain_proof(
+    chain_id: &str,
+    peers: &[&str],
+    target: &StateHash,
+    deadline: Duration,
+) -> Result<Option<(StateHashV1, Vec<StateBodyHashV1>)>, String> {
+    let query: StateHashV1 = target.inner().0.clone();
+    let proof =
+        call_once::<GetTransitionChainProofV1ForV2>(chain_id, peers, query, deadline).await?;
+    Ok(proof.map(|(init, body_hashes)| (init, body_hashes.into_iter().collect())))
 }
