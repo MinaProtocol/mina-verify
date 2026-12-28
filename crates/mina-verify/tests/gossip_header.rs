@@ -1,7 +1,7 @@
 //! A gossiped block is verified from its header alone.
 //!
 //! The fixture is devnet block 603738, whole, as a Mesa peer sent it. It includes a zkApp
-//! command, so its body is in a layout `mina-p2p-messages` cannot decode.
+//! command, whose layout Mesa changed.
 //!
 //! The proof test needs a release build:
 //!   cargo test --release -p mina-verify --test gossip_header -- --ignored
@@ -20,16 +20,13 @@ fn gossip_payload(tag: u8, message: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn the_header_is_read_where_the_whole_block_cannot_be() {
+fn the_header_is_the_one_of_the_whole_block() {
     let payload = gossip_payload(0, DEVNET_603738);
 
-    // The body's zkApp command is in the Mesa layout.
-    assert!(matches!(
-        block_from_gossip_payload(&payload),
-        Err(DecodeError::Binprot(_))
-    ));
-
     let header = header_from_gossip_payload(&payload).expect("the header decodes");
+    let block = block_from_gossip_payload(&payload).expect("the whole block decodes");
+    assert_eq!(header, block.header);
+
     let consensus = &header.protocol_state.body.consensus_state;
     assert_eq!(consensus.blockchain_length.as_u32(), 603738);
 }

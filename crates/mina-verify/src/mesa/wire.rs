@@ -1,9 +1,7 @@
 //! Mesa wire types for the sync-ledger RPC, and the RPC itself.
 //!
-//! `mina-p2p-messages` still describes the pre-Mesa protocol: `answer_sync_ledger_query`
-//! version 3, an account whose zkApp state is 8 field elements wide. Mesa daemons serve
-//! version **5** only, and it differs in three places (OCaml references are to the Mesa
-//! daemon source):
+//! Mesa daemons serve `answer_sync_ledger_query` version **5** only. It differs from the
+//! pre-Mesa version 3 in three places (OCaml references are to the Mesa daemon source):
 //!
 //! - the query's `What_child_hashes` carries a subtree depth
 //!   (`Syncable_ledger.Query.Stable.V2`);

@@ -4,8 +4,8 @@
 //! 1. **The tree.** Feed mina-tree's own V2 leaf hashes through *our* tree and demand the
 //!    same root mina-tree computes. Independent of mesa account hashing entirely.
 //! 2. **The account packing.** Compare the field vectors our `ToInputs` emits against
-//!    mina-tree's for the *same* account. They must agree everywhere except the one field
-//!    that is the folded zkApp hash -- which is precisely what mesa changes.
+//!    mina-tree's for the *same* account. They must agree everywhere, the folded zkApp hash
+//!    included -- which is precisely what mesa changes.
 
 use mina_curves::pasta::Fp;
 use mina_signer::CompressedPubKey;
@@ -51,8 +51,8 @@ fn our_tree_reproduces_mina_trees_root() {
     );
 }
 
-/// Our account packing must be mina-tree's, field for field, apart from the folded zkApp
-/// hash (index 0) -- the only thing mesa changes.
+/// Our account packing must be mina-tree's, field for field. Index 0 is the folded zkApp
+/// hash, the only thing mesa changes.
 #[test]
 fn our_account_packing_matches_mina_trees() {
     let mut tree = TreeAccount::empty();
@@ -81,16 +81,9 @@ fn our_account_packing_matches_mina_trees() {
         "packed field count differs -- we are appending a different shape than mina-tree"
     );
 
-    // index 0 is the folded zkApp hash: mesa's default zkApp is 32-wide, so it *must*
-    // differ. Everything after it is the plain account, and must be identical.
-    assert_ne!(
-        tree_fields[0], mesa_fields[0],
-        "the default zkApp hash is identical -- the 32-wide state is not being hashed"
-    );
     assert_eq!(
-        &tree_fields[1..],
-        &mesa_fields[1..],
-        "our account packing diverges from mina-tree's outside the zkApp field"
+        tree_fields, mesa_fields,
+        "our account packing diverges from mina-tree's"
     );
 }
 
@@ -105,7 +98,8 @@ fn mina_token_base58_decodes_to_the_default_token() {
 
     const MINA_TOKEN_B58: &str = "wSHV2S4qX9jFsLjQo8r1BsMLH2ZRKsZx6EJd1sbozGPieEC4Jf";
 
-    let decoded = TokenId::from(TokenIdKeyHash::from_str(MINA_TOKEN_B58).expect("base58"));
+    let decoded = TokenId::try_from(TokenIdKeyHash::from_str(MINA_TOKEN_B58).expect("base58"))
+        .expect("a field element");
 
     assert_eq!(
         decoded,

@@ -1,15 +1,10 @@
 //! The mesa account, and how the protocol hashes it.
 //!
 //! Mesa (protocol transaction version 3) widened the zkApp application state from **8**
-//! field elements to **32**. `mina-tree`'s [`ZkAppAccount`] is `[Fp; 8]`, so it cannot
-//! represent -- let alone hash -- a mesa account, and every mesa ledger root and account
-//! inclusion proof is out of reach with it.
-//!
-//! Widening `[Fp; 8]` inside mina-tree is the wrong fix: `app_state`'s arity is
-//! load-bearing in ~140 places there, 60 of them in the Pickles circuits, whose mesa
-//! semantics we do not know and do not need. So this mirrors the two account types with
-//! the wider state, and hashes them with mina-tree's *public* primitives -- the same
-//! `ToInputs` packing, the same Poseidon parameters. No fork.
+//! field elements to **32**. `mina-tree`'s `ZkAppAccount` has the Mesa width only, so it
+//! cannot hash a pre-Mesa ledger. This mirrors the two account types with the width as a
+//! parameter, and hashes them with mina-tree's *public* primitives -- the same `ToInputs`
+//! packing, the same Poseidon parameters.
 //!
 //! The account-level packing is unchanged from V2: [`Account::to_inputs`] folds the whole
 //! zkApp into a single field via `zkapp.hash()`, so the wider state is confined to
@@ -97,15 +92,15 @@ pub const DEVNET: LedgerParams = LedgerParams {
 /// `Permissions::user_default()`, whose `set_verification_key` carries
 /// `Txn_version.current` -- so the transaction version is hashed into the **empty
 /// account**, and therefore into every empty subtree, and therefore into every ledger
-/// root. mina-tree compiles in `TXN_VERSION_CURRENT = 3` (Berkeley). mesa-mut is **4**, so
-/// borrowing mina-tree's `user_default()` silently corrupts every mesa root.
+/// root. Berkeley is **3** and mesa-mut is **4**, so an empty account with the wrong one
+/// silently corrupts every root.
 ///
 /// Recovered from the protocol itself: the mesa-mut daemon hashes the empty ledger to
 /// `jwkaDMeS...`, and only (width 32, txn_version 4) reproduces it. See
 /// `tests/mesa_solve_empty.rs`.
 pub const MESA_TXN_VERSION: u32 = 4;
 
-/// Berkeley / V2's transaction version -- what mina-tree compiles in.
+/// Berkeley / V2's transaction version.
 pub const V2_TXN_VERSION: u32 = 3;
 
 /// `Permissions::user_default()` for a given transaction version. mina-tree's hardcodes

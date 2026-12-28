@@ -1,10 +1,9 @@
 //! Load a blockchain verifier index from JSON for *any* network.
 //!
-//! `mina-tree` only embeds devnet (current) and mainnet (stale-format) verifier
-//! indexes, and the finalization that turns a parsed index into a usable one
-//! (`make_verifier_index`) is private. This module re-implements that finalization
-//! with public kimchi APIs, so a caller can supply the index JSON for any network —
-//! mesa-mut, a future hardfork, or a regenerated mainnet — via
+//! `mina-tree` only embeds the devnet and mainnet verifier indexes, and the finalization
+//! that turns a parsed index into a usable one (`make_verifier_index`) is private. This
+//! module re-implements that finalization with public kimchi APIs, so a caller can supply
+//! the index JSON for any network — mesa-mut or a future hardfork — via
 //! [`crate::Verifier::with_index_json`].
 
 use std::sync::Arc;

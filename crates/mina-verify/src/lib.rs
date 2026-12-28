@@ -15,7 +15,8 @@
 //! ```
 //!
 //! The verification core (`verify_block`, the verification key, the SRS) is
-//! provided by OpenMina's `mina-tree`; this crate is a thin, ergonomic wrapper.
+//! provided by `mina-tree` from minanode/mina-rust; this crate is a thin, ergonomic
+//! wrapper.
 
 pub mod fork_choice;
 pub mod monitor;
@@ -54,8 +55,8 @@ pub use account_read::{
 };
 
 /// Mesa (transaction version 3) ledger support. Mesa widened the zkApp application state
-/// from 8 field elements to 32, so mina-tree's `Account` cannot represent -- or hash -- a
-/// mesa account. `mesa` supplies the account model and its Merkle ledger.
+/// from 8 field elements to 32. `mesa` supplies an account model and a Merkle ledger for
+/// either width.
 pub mod mesa;
 
 pub mod precomputed;
@@ -84,8 +85,6 @@ pub enum VerifierError {
     /// target the same network.
     NetworkAlreadyInitialized { active: String, requested: String },
     /// The network's embedded blockchain verification key could not be loaded.
-    /// (Known: the mainnet verifier index in mina-rust@ab69eaed is in a stale JSON
-    /// format and must be regenerated upstream.)
     VerificationKeyUnavailable { network: String },
     /// A caller-supplied verifier-index JSON failed to parse.
     InvalidIndexJson(String),
@@ -164,15 +163,15 @@ impl Verifier {
             }
         }
         let network = mina_core::NetworkConfig::global().name;
-        // Both networks are past the Mesa hardfork, and mina-tree only knows their
-        // pre-Mesa keys, so use the post-Mesa keys this crate ships.
+        // Use the post-Mesa keys this crate ships, each pinned by a real block in
+        // tests/post_mesa_networks.rs.
         Self::for_network_offline(network)
     }
 
     /// Build a verifier from a caller-supplied blockchain verifier-index JSON (the
     /// `*_blockchain_verifier_index.json` format). Use this for networks whose VK is
-    /// not embedded in mina-tree (mesa-mut, future hardforks) or to override a stale
-    /// embedded one (mainnet). No global network config is required.
+    /// not embedded in this crate (mesa-mut, future hardforks) or to override an
+    /// embedded one. No global network config is required.
     pub fn with_index_json(json: &str) -> Result<Self, VerifierError> {
         WORKDIR.call_once(|| mina_core::set_work_dir(default_work_dir()));
         let index =
@@ -276,9 +275,8 @@ const NEW_STATE_TAG: u8 = 0;
 /// bin_prot puts nothing between fields, so the header is read on its own and the body
 /// is never decoded.
 ///
-/// Prefer this to [`block_from_gossip_payload`]. The header is all the proof covers, and
-/// the body of a post-Mesa block that includes a zkApp command is in a layout
-/// `mina-p2p-messages` cannot decode.
+/// Prefer this to [`block_from_gossip_payload`] for verification: the header is all the
+/// proof covers, and the body is not decoded at all.
 pub fn header_from_gossip_payload(payload: &[u8]) -> Result<BlockHeader, DecodeError> {
     match payload.get(8..).and_then(<[u8]>::split_first) {
         None => Err(DecodeError::TooShort),
@@ -292,8 +290,7 @@ pub fn header_from_gossip_payload(payload: &[u8]) -> Result<BlockHeader, DecodeE
 /// The on-wire payload is `[8-byte LE length][GossipNetMessageV2 binprot]`; only a
 /// `NewState` message carries a block. The 8-byte prefix is stripped here.
 ///
-/// This fails on a post-Mesa block that includes a zkApp command (see
-/// [`header_from_gossip_payload`], which is what verification needs).
+/// Verification only needs [`header_from_gossip_payload`].
 pub fn block_from_gossip_payload(payload: &[u8]) -> Result<Block, DecodeError> {
     if payload.len() < 8 {
         return Err(DecodeError::TooShort);
