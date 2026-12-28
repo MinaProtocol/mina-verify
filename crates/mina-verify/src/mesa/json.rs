@@ -147,7 +147,8 @@ impl Account {
         //   Berkeley-era: decimal ("1" -- the default MINA token as a field element)
         if let Some(token) = self.token.as_ref() {
             if let Ok(key_hash) = TokenIdKeyHash::from_str(token) {
-                return Ok(TokenId::from(key_hash));
+                return TokenId::try_from(key_hash)
+                    .map_err(|_| AccountConfigError::MalformedTokenId(token.clone()));
             }
             let fp = Fp::from_str(token)
                 .map_err(|()| AccountConfigError::MalformedTokenId(token.clone()))?;

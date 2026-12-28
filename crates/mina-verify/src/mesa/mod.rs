@@ -1,12 +1,12 @@
 //! Mesa (protocol transaction version 3) ledger support.
 //!
-//! Mesa widened the zkApp application state from 8 field elements to 32, which puts every
-//! mesa account out of reach of `mina-tree`'s `ZkAppAccount` (`[Fp; 8]`) -- and with it
-//! every mesa ledger root and account inclusion proof.
+//! Mesa widened the zkApp application state from 8 field elements to 32. `mina-tree`'s
+//! `ZkAppAccount` has the Mesa width only. This account model and its ledger take the
+//! width as a parameter, so they hash pre-Mesa ledgers too.
 //!
-//! This adds the mesa account model and its ledger, hashed with mina-tree's *public*
-//! primitives (the same `ToInputs` packing, the same Poseidon parameters, the same node
-//! hashing). Nothing in mina-tree is forked or modified.
+//! They hash with mina-tree's *public* primitives (the same `ToInputs` packing, the same
+//! Poseidon parameters, the same node hashing), and `tests/mesa_isolate.rs` holds a mesa
+//! account against mina-tree's own.
 //!
 //! The acceptance test is exact and unforgiving: the mesa genesis state dump must hash to
 //! the ledger hash the protocol published,

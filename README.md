@@ -69,7 +69,7 @@ cargo tarpaulin -p mina-verify-server --engine llvm --exclude-files 'openmina/*'
 ## How it works
 
 The verification core (`verify_block`, the embedded verification key, the SRS) is
-provided by OpenMina's `mina-tree` crate; `mina-verify` is a thin wrapper. The call
+provided by the `mina-tree` crate of `minanode/mina-rust`; `mina-verify` is a thin wrapper. The call
 is `verify_block(&header, &BlockVerifier::make(), &get_srs::<Fp>())`. Only
 `header.protocol_state` and `header.protocol_state_proof` participate.
 
@@ -99,8 +99,7 @@ tests: a plain account, and a zkApp that uses all 32 state elements. Both fold t
 staking epoch ledger root that devnet block 603136 commits to.
 
 The best-tip RPC (`mina-verify-capture`) is `get_best_tip` version 3, read as far as the
-tip's header. The header is all the proof covers, and a block body with a zkApp command
-is in a layout `mina-p2p-messages` cannot decode.
+tip's header. The header is all the proof covers.
 
 ### Verifying other networks
 
@@ -111,11 +110,8 @@ it for a private network or a fork this crate does not know yet.
 ## Dependency note
 
 Built on `o1-labs/proof-systems @ ab84160` (kimchi 0.6.0), the proof system Mesa blocks
-need, and on a fork of `mina-rust` that compiles against it
-(`dkijania/mina-rust @ 49cc4ea`, two commits on top of `o1-labs/mina-rust @ ab69eaed`).
-The fork has to move under o1-labs before this is relied on in production, together
-with the `o1-labs/rust-libp2p` fork, so a deleted or rewritten upstream cannot break the
-build.
+need, and on `minanode/mina-rust @ ce8cea1` (v0.25.0), the maintained continuation of
+`o1-labs/mina-rust`. It uses the same `proof-systems` and `o1-labs/rust-libp2p` revs.
 
 ## Status
 
